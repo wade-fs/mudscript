@@ -175,8 +175,16 @@ void receive_fs_session(string content) {
         string p_id = (sizeof(user_info) > 0) ? user_info[0] : "guest";
         string p_name = (sizeof(user_info) > 1) ? user_info[1] : "Guest";
 
-        // 可以根據黑白名單決定要不要 deny
-        // 這裡預設允許
+        // [Stage0] 預設拒絕；只接受白名單節點，且黑名單優先。
+        if (!ssh_accept_node(from_mudlib)) {
+            send_msg(from_mudlib, "fs_session|" + FS_MUDLIB_ID + "|" + from_mudlib + "|deny|" + session_id + "|此節點未被允許訪問");
+            return;
+        }
+        // [Stage0] 清理遠端提供的身分字串（避免 | 破壞封包、過長、控制字元）
+        p_id   = ssh_sanitize(p_id, 16);
+        p_name = ssh_sanitize(p_name, 24);
+        if (p_id == "")   p_id = "guest";
+        if (p_name == "") p_name = "Guest";
         
         object guest = clone_object("/std/guest.c");
         if (!guest) {
@@ -209,6 +217,41 @@ void receive_fs_session(string content) {
         }
         return;
     }
+}
+
+// ------------------------------------------------------------------
+// [Stage0] 訪客連入政策：預設拒絕（default deny）
+//   ssh_open = 1 可暫時開放所有節點（僅限測試，不建議正式使用）
+//   ssh_allow／ssh_deny 以節點 ID 為鍵；黑名單優先於白名單
+// ------------------------------------------------------------------
+private int ssh_open = 0;
+private mapping ssh_allow = ([ ]);
+private mapping ssh_deny  = ([ ]);
+
+int ssh_accept_node(string node_id) {
+    if (!node_id || node_id == "") return 0;
+    if (ssh_deny[node_id]) return 0;
+    if (ssh_open) return 1;
+    return ssh_allow[node_id] ? 1 : 0;
+}
+
+void ssh_allow_node(string node_id) { if (node_id && node_id != "") { ssh_allow[node_id] = 1; map_delete(ssh_deny, node_id); } }
+void ssh_deny_node(string node_id)  { if (node_id && node_id != "") { ssh_deny[node_id] = 1;  map_delete(ssh_allow, node_id); } }
+void ssh_remove_node(string node_id){ map_delete(ssh_allow, node_id); map_delete(ssh_deny, node_id); }
+
+// 僅保留英數、底線、連字號與 @ . ，並限制長度
+string ssh_sanitize(string s, int maxlen) {
+    string out = "";
+    string ch;
+    string charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.@";
+    int i, n;
+    if (!s) return "";
+    n = strlen(s);
+    for (i = 0; i < n && strlen(out) < maxlen; i++) {
+        ch = substr(s, i, 1);
+        if (strsrch(charset, ch) >= 0) out += ch;
+    }
+    return out;
 }
 
 void do_guest_look(object guest) {

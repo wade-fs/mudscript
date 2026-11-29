@@ -7,8 +7,8 @@ WORKDIR /app
 RUN apk add --no-cache make git
 
 # 複製依賴文件
-COPY go.mod go.sum ./
-RUN go mod download
+COPY mudos/go.mod mudos/go.sum ./mudos/
+RUN cd mudos && go mod download
 
 # 複製源碼
 COPY . .

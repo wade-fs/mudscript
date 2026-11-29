@@ -7,6 +7,11 @@
 //   action: enter / leave / say / emote / look_reply
 
 #include "/include/config.h"
+
+// [Stage0] 遠端程式碼鏡像預設關閉（安全風險）。
+#ifndef FS_ALLOW_CODE_MIRROR
+#define FS_ALLOW_CODE_MIRROR 0
+#endif
 #include "/include/ansi.h"
 
 inherit "/std/object";
@@ -389,6 +394,10 @@ void receive_fs_response(string mudlib_id, string resp_type, string payload) {
         string lpc_src   = substr(payload, sep + 1, strlen(payload) - sep - 1);
         if (!lpc_src || lpc_src == "") return;
 
+        // [Stage0] 不再接受遠端傳來的 LPC 原始碼並寫檔載入（等同遠端程式碼執行）。
+        // 如需恢復舊行為，必須先有簽章驗證與沙盒，並明確將 FS_ALLOW_CODE_MIRROR 設為 1。
+        if (!FS_ALLOW_CODE_MIRROR) return;
+
         string file = FS_CACHE_DIR + "/" + mudlib_id + room_path;
         
         if (write_file(file, lpc_src, 1)) {
@@ -470,9 +479,8 @@ void handle_fs_query(string from_mudlib, string type, string payload) {
         }
         p2p_broadcast("fs_resp|" + FS_MUDLIB_ID + "|" + from_mudlib + "|list|" + resp);
     } else if (type == "room") {
-        string src = read_file("/mudlib" + payload);
-        if (!src) src = read_file(payload);
-        if (!src) src = "";
-        p2p_broadcast("fs_resp|" + FS_MUDLIB_ID + "|" + from_mudlib + "|room|" + payload + "|" + src);
+        // [Stage0] 停止對外提供 LPC 原始碼。原本會 read_file(任意路徑) 並廣播給全網，
+        // 有原始碼外洩與路徑穿越風險。之後改由 Federation 協議的 world.info 提供資料描述。
+        p2p_broadcast("fs_resp|" + FS_MUDLIB_ID + "|" + from_mudlib + "|room|" + payload + "|");
     }
 }

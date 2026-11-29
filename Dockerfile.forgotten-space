@@ -6,9 +6,9 @@ WORKDIR /app
 # 安裝編譯所需的工具
 RUN apk add --no-cache make git
 
-# 複製依賴文件
-COPY go.mod go.sum ./
-RUN go mod download
+# 複製依賴文件（mudos/ 為 Go module 根目錄）
+COPY mudos/go.mod mudos/go.sum ./mudos/
+RUN cd mudos && go mod download
 
 # 複製源碼
 COPY . .
@@ -24,18 +24,22 @@ WORKDIR /app
 # 安裝運行時必要的套件
 RUN apk add --no-cache libc6-compat ca-certificates
 
-# 複製執行檔與 Forgotten Space 世界檔案 (forgotten-space/data -> ../data)
+# 複製執行檔、唯讀 mudlib（與 data/ 平行分離）
 COPY --from=builder /app/bin/mudscript /app/bin/mudscript
-COPY --from=builder /app/forgotten-space /app/forgotten-space
+COPY --from=builder /app/mudlib/worlds/forgotten-space /app/mudlib/worlds/forgotten-space
+COPY --from=builder /app/mudlib/common /app/mudlib/common
 
 ARG MUD_COMMIT=dev
 
-# 注入目前 commit hash 到 web UI，並滿足 k8s securityContext (runAsUser: 10001 / readOnlyRootFilesystem: true) 與外掛 data volume
-RUN sed -i \
-      -e "s|<title>Fantasy Space MUD[^<]*</title>|<title>Fantasy Space MUD (${MUD_COMMIT})</title>|" \
-      -e "s|\(<span id=\"build-version\"[^>]*>\)[^<]*</span>|\1${MUD_COMMIT}</span>|" \
-      /app/forgotten-space/web/static/index.html && \
-    mkdir -p /app/data && chown -R 10001:10001 /app && chmod -R a+rX /app && chmod +x /app/bin/mudscript
+# 注入目前 commit hash 到 web UI，建立 /app/data/forgotten-space，並滿足 k8s securityContext (runAsUser: 10001 / readOnlyRootFilesystem: true)
+RUN if [ -f /app/mudlib/worlds/forgotten-space/web/static/index.html ]; then \
+      sed -i \
+        -e "s|<title>Fantasy Space MUD[^<]*</title>|<title>Fantasy Space MUD (${MUD_COMMIT})</title>|" \
+        -e "s|\(<span id=\"build-version\"[^>]*>\)[^<]*</span>|\1${MUD_COMMIT}</span>|" \
+        /app/mudlib/worlds/forgotten-space/web/static/index.html; \
+    fi && \
+    mkdir -p /app/data/forgotten-space && \
+    chown -R 10001:10001 /app && chmod -R a+rX /app && chmod +x /app/bin/mudscript
 
 USER 10001:10001
 
@@ -44,4 +48,4 @@ VOLUME ["/app/data"]
 # mud.yaml service / readinessProbe / livenessProbe 使用 7860 連接埠
 EXPOSE 7860
 
-CMD ["./bin/mudscript", "-mudlib", "forgotten-space", "-master", "master.c", "--port", "7860"]
+CMD ["./bin/mudscript", "-mudlib", "mudlib/worlds/forgotten-space", "-common", "mudlib/common", "-data", "/app/data/forgotten-space", "-master", "master.c", "--port", "7860", "--hub", "wss://hub.1li.tw/ws"]

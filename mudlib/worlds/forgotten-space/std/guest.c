@@ -27,9 +27,6 @@ void set_temp(string key, mixed val) {
 void catch_tell(string msg) {
     if (!msg || msg == "") return;
     
-    // 除錯日誌：查看是否有訊息進入 catch_tell
-    printf("DEBUG [Guest]: Received msg: %s\n", msg);
-    
     if (!session_id || !remote_mudlib) return;
 
     object ssh_d = find_object("/secure/ssh_d.c");
@@ -54,7 +51,22 @@ void quit() {
 }
 
 // 接收來自 ssh_d 的指令，使用 command() 確保觸發 LPC 內部正確的身分綁定
+// [Stage0] 訪客指令白名單：只允許觀察、移動與基本社交，避免遠端節點在本機執行任意指令。
+private string *guest_allowed_cmds = ({
+    "look", "l", "n", "s", "e", "w", "u", "d",
+    "ne", "nw", "se", "sw", "north", "south", "east", "west", "up", "down",
+    "say", "i", "inventory", "score", "help", "quit"
+});
+
 void do_remote_cmd(string cmd) {
+    string verb;
+    if (!cmd || cmd == "") return;
+    if (strlen(cmd) > 200) cmd = substr(cmd, 0, 200);
+    verb = lower_case(explode(cmd, " ")[0]);
+    if (member_array(verb, guest_allowed_cmds) == -1) {
+        tell_object(this_object(), "訪客不能使用這個指令。\n");
+        return;
+    }
     if (cmd == "look" || cmd == "l") {
         object env = environment(this_object());
         if (env) {

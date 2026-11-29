@@ -1,0 +1,72 @@
+# Dockerfile.hub
+# MudScript Federation Hub — 自架信令中繼節點
+#
+# 角色定位（參考 thinking.md § 5.1）：
+#   - 任何人都可以架設自己的 Hub，不存在唯一中央節點
+#   - Hub 帶完整 mudlib（fsmud），與其他世界節點人人平等
+#   - Hub 本身也是一個可玩的 MUD 世界，同時兼任 signaling relay
+#   - --hub none：自己就是 hub，不再往外連
+#
+# 世界來源：mudlib/worlds/fsmud + mudlib/common (唯讀共用層)
+# 資料 PVC 掛載點：/app/data（與 /app/mudlib 平行，世界資料落於 /app/data/fsmud）
+
+# ── Stage 1: Build ────────────────────────────────────────────────
+FROM golang:1.26-alpine AS builder
+
+WORKDIR /app
+
+RUN apk add --no-cache make git
+
+COPY mudos/go.mod mudos/go.sum ./mudos/
+RUN cd mudos && go mod download
+
+COPY . .
+
+# 純淨版 binary（無 CGO、無平台特定 tag）
+RUN make mudscript
+
+# ── Stage 2: Runtime ──────────────────────────────────────────────
+FROM alpine:latest
+
+WORKDIR /app
+
+RUN apk add --no-cache ca-certificates
+
+# Binary
+COPY --from=builder /app/bin/mudscript /app/bin/mudscript
+
+# 世界內容：fsmud world + common 共用層（唯讀）
+COPY --from=builder /app/mudlib/worlds/fsmud    /app/mudlib/worlds/fsmud
+COPY --from=builder /app/mudlib/common          /app/mudlib/common
+
+ARG MUD_COMMIT=dev
+
+# 注入 commit hash 到 Web UI（若 fsmud 有 index.html）
+RUN if [ -f /app/mudlib/worlds/fsmud/web/static/index.html ]; then \
+      sed -i \
+        -e "s|<title>Fantasy Space MUD[^<]*</title>|<title>Fantasy Space MUD Hub (${MUD_COMMIT})</title>|" \
+        -e "s|\(<span id=\"build-version\"[^>]*>\)[^<]*</span>|\1${MUD_COMMIT}</span>|" \
+        /app/mudlib/worlds/fsmud/web/static/index.html; \
+    fi
+
+# 建立與 mudlib 同層的 data 目錄（PVC 會覆蓋，只需確保路徑存在）
+RUN mkdir -p /app/data/fsmud \
+ && chown -R 10001:10001 /app \
+ && chmod -R a+rX /app \
+ && chmod +x /app/bin/mudscript
+
+USER 10001:10001
+
+# 玩家資料與世界狀態（有狀態，需 PVC）
+VOLUME ["/app/data"]
+
+# 與 mud.yaml 一致，使用 7860
+EXPOSE 7860
+
+CMD ["./bin/mudscript", \
+     "-mudlib",  "mudlib/worlds/fsmud", \
+     "-common",  "mudlib/common", \
+     "-data",    "/app/data/fsmud", \
+     "-master",  "master.c", \
+     "--port",   "7860", \
+     "--hub",    "none"]
